@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+@theme {
+  --color-pastel-blue: #A7C7E7;
+  --color-pastel-pink: #F8C8DC;
+  --color-pastel-green: #C1E1C1;
+  --color-pastel-purple: #C3B1E1;
+  
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  body {
+    @apply bg-gray-50 text-gray-900 antialiased;
+  }
+}

@@ -1,0 +1,77 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    // User: { uid, email, displayName, role, createdAt }
+    // Session: { id, code, teacherId, status, artworkUrl, artworkTitle, artworkArtist, currentRound, timer, createdAt }
+    // Submission: { id, sessionId, studentId, studentName, round, text, votes, aiFeedback, aiImageUrl, createdAt }
+    // Participant: { uid, displayName, joinedAt }
+    // ===============================================================
+
+    // Helper Functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && 
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+         (request.auth.token.email == "syeon9574@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function isTeacher() {
+      return isAuthenticated() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher';
+    }
+
+    // Validators
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role']) &&
+             data.uid is string &&
+             data.displayName is string && data.displayName.size() > 0 && data.displayName.size() < 50 &&
+             data.role in ['teacher', 'student'];
+    }
+
+    function isValidSession(data) {
+      return data.keys().hasAll(['code', 'teacherId', 'status']) &&
+             data.code is string && data.code.size() == 6 &&
+             data.teacherId is string &&
+             data.status in ['waiting', 'round1', 'voting1', 'round2', 'voting2', 'finished'];
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll(['sessionId', 'studentId', 'text', 'round']) &&
+             data.text is string && data.text.size() > 0 && data.text.size() < 2000;
+    }
+
+    // Rules
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) && isValidUser(request.resource.data) && request.resource.data.role == resource.data.role;
+    }
+
+    match /sessions/{sessionId} {
+      allow read: if isAuthenticated();
+      allow create: if isTeacher() && isValidSession(request.resource.data) && request.resource.data.teacherId == request.auth.uid;
+      allow update: if isAuthenticated() && (resource.data.teacherId == request.auth.uid || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'timer', 'currentRound']));
+      allow delete: if isAuthenticated() && resource.data.teacherId == request.auth.uid;
+
+      match /submissions/{submissionId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() && isValidSubmission(request.resource.data) && request.resource.data.studentId == request.auth.uid;
+        allow update: if isAuthenticated() && (request.resource.data.studentId == request.auth.uid || get(/databases/$(database)/documents/sessions/$(sessionId)).data.teacherId == request.auth.uid || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes', 'aiFeedback', 'aiImageUrl']));
+      }
+
+      match /participants/{participantId} {
+        allow read: if isAuthenticated();
+        allow write: if isAuthenticated() && participantId == request.auth.uid;
+      }
+    }
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "name": "ACE CANVAS",
+  "description": "실시간 게임형 미술 감상 교육 플랫폼. 명화 감상, 묘사, AI 이미지 생성 및 비교를 통해 창의적 감상을 돕습니다.",
+  "requestFramePermissions": ["camera", "microphone"]
+}

@@ -1,0 +1,78 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Application user (Teacher or Student)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["teacher", "student"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role"]
+    },
+    "Session": {
+      "title": "Session",
+      "description": "A game session created by a teacher",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "code": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "status": { "type": "string", "enum": ["waiting", "round1", "voting1", "round2", "voting2", "finished"] },
+        "artworkUrl": { "type": "string" },
+        "artworkTitle": { "type": "string" },
+        "artworkArtist": { "type": "string" },
+        "currentRound": { "type": "integer" },
+        "timer": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "teacherId", "status"]
+    },
+    "Submission": {
+      "title": "Submission",
+      "description": "A student's artwork description",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "round": { "type": "integer" },
+        "text": { "type": "string" },
+        "votes": { "type": "integer" },
+        "aiFeedback": { "type": "string" },
+        "aiImageUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "studentId", "text", "round"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profiles"
+    },
+    "/sessions/{sessionId}": {
+      "schema": "Session",
+      "description": "Game sessions"
+    },
+    "/sessions/{sessionId}/submissions/{submissionId}": {
+      "schema": "Submission",
+      "description": "Student submissions for a session"
+    },
+    "/sessions/{sessionId}/participants/{participantId}": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "uid": { "type": "string" },
+          "displayName": { "type": "string" },
+          "joinedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "description": "Active participants in a session"
+    }
+  }
+}
