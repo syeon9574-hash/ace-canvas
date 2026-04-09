@@ -33,7 +33,8 @@ import {
   Sparkles,
   Mic,
   QrCode,
-  Home
+  Home,
+  AlertCircle
 } from 'lucide-react';
 import { auth, db, storage } from './lib/firebase';
 import { AuthProvider, useAuth } from './lib/AuthContext';
@@ -94,7 +95,7 @@ const LoginView = () => {
           </div>
         </div>
         <div className="space-y-2">
-          <h1 className="text-5xl font-bold tracking-tight text-gray-800">ACE CANVAS</h1>
+          <h1 className="text-5xl font-bold tracking-tight text-gray-800">ACE CANVAS <span className="text-xs text-gray-400 font-normal">v1.0.5</span></h1>
           <p className="text-gray-500 text-lg">실시간 게임형 미술 감상 교육 플랫폼</p>
         </div>
         
@@ -122,7 +123,7 @@ const LandingView = ({ onSelectRole }: { onSelectRole: (role: 'teacher' | 'stude
           </div>
         </div>
         <div className="space-y-2">
-          <h1 className="text-5xl font-bold tracking-tight text-gray-800">ACE CANVAS</h1>
+          <h1 className="text-5xl font-bold tracking-tight text-gray-800">ACE CANVAS <span className="text-xs text-gray-400 font-normal">v1.0.5</span></h1>
           <p className="text-gray-500 text-lg">실시간 게임형 미술 감상 교육 플랫폼</p>
         </div>
         
@@ -516,7 +517,7 @@ const StudentDashboard = ({ onGoHome, onJoinGame }: { onGoHome: () => void, onJo
   );
 };
 
-const GameView = ({ sessionId, onGoHome }: { sessionId: string, onGoHome: () => void }) => {
+const GameView = ({ sessionId, onGoHome, onJoinGame }: { sessionId: string, onGoHome: () => void, onJoinGame: (id: string) => void }) => {
   const { user, profile } = useAuth();
   const [session, setSession] = useState<any>(null);
   const [submissions, setSubmissions] = useState<any[]>([]);
@@ -525,6 +526,7 @@ const GameView = ({ sessionId, onGoHome }: { sessionId: string, onGoHome: () => 
   const [participants, setParticipants] = useState<any[]>([]);
   const [nickname, setNickname] = useState('');
   const [isSettingNickname, setIsSettingNickname] = useState(false);
+  const [isRestarting, setIsRestarting] = useState(false);
 
   useEffect(() => {
     const unsubSession = onSnapshot(doc(db, 'sessions', sessionId), (doc) => {
@@ -591,26 +593,55 @@ const GameView = ({ sessionId, onGoHome }: { sessionId: string, onGoHome: () => 
     }
   };
 
+  const processWinnerAI = async (winnerId: string, artworkTitle: string, text: string) => {
+    try {
+      console.log(`[AI] Processing started for ${winnerId}`);
+      // Set a temporary "processing" state to avoid duplicate runs
+      await updateDoc(doc(db, 'sessions', sessionId, 'submissions', winnerId), {
+        aiFeedback: "AI가 분석을 시작했습니다...",
+        aiImageUrl: "PROCESSING"
+      });
+
+      const feedback = await getAIFeedback(artworkTitle, text);
+      const aiImage = await generateAIImage(text);
+      
+      await updateDoc(doc(db, 'sessions', sessionId, 'submissions', winnerId), {
+        aiFeedback: feedback,
+        aiImageUrl: aiImage
+      });
+      console.log(`[AI] Processing completed for ${winnerId}`);
+    } catch (err: any) {
+      console.error("[AI] Processing Error:", err);
+      await updateDoc(doc(db, 'sessions', sessionId, 'submissions', winnerId), {
+        aiFeedback: `오류 발생: ${err.message || '알 수 없는 오류'}. 재시도 버튼을 눌러주세요.`,
+        aiImageUrl: `ERROR: ${err.message || '엔진 오류'}`
+      });
+    }
+  };
+
   const handleNextPhase = async () => {
     const phases: any = {
       'round1': 'voting1',
       'voting1': 'round2',
       'round2': 'voting2',
+      'round2': 'voting2',
       'voting2': 'finished'
     };
     const nextStatus = phases[session?.status];
-    
-    if (nextStatus === 'round2' || nextStatus === 'finished') {
-      // Process AI for winner
+    if (!nextStatus) return;
+
+    if (nextStatus === 'finished') {
       const sorted = [...submissions].sort((a, b) => b.votes - a.votes);
       const winner = sorted[0];
-      if (winner) {
-        const feedback = await getAIFeedback(session.artworkTitle, winner.text);
-        const aiImage = await generateAIImage(winner.text);
-        await updateDoc(doc(db, 'sessions', sessionId, 'submissions', winner.id), {
-          aiFeedback: feedback,
-          aiImageUrl: aiImage
+      
+      if (winner && !session.winnerId) {
+        await updateDoc(doc(db, 'sessions', sessionId), { 
+          winnerId: winner.id,
+          status: nextStatus
         });
+        // Start AI processing
+        processWinnerAI(winner.id, session.artworkTitle, winner.text);
+        return;
       }
     }
 
@@ -618,6 +649,37 @@ const GameView = ({ sessionId, onGoHome }: { sessionId: string, onGoHome: () => 
       status: nextStatus,
       currentRound: nextStatus === 'round2' ? 2 : session.currentRound
     });
+  };
+
+  const handleRetryAI = async (winner: any) => {
+    if (!isTeacher) return;
+    processWinnerAI(winner.id, session.artworkTitle, winner.text);
+  };
+
+  const handleRestartGame = async () => {
+    if (!isTeacher) return;
+    setIsRestarting(true);
+    try {
+      const randomArt = MASTERPIECES[Math.floor(Math.random() * MASTERPIECES.length)];
+      const code = generateSessionCode();
+      const docRef = await addDoc(collection(db, 'sessions'), {
+        code,
+        teacherId: user?.uid,
+        teacherName: profile?.displayName,
+        status: 'waiting',
+        artworkUrl: randomArt.url,
+        artworkTitle: randomArt.title,
+        artworkArtist: randomArt.artist,
+        currentRound: 1,
+        timer: 180,
+        createdAt: serverTimestamp()
+      });
+      onJoinGame(docRef.id);
+    } catch (error) {
+      console.error("Restart Game Error:", error);
+    } finally {
+      setIsRestarting(false);
+    }
   };
 
   const handleJoinAnonymously = async () => {
@@ -686,10 +748,18 @@ const GameView = ({ sessionId, onGoHome }: { sessionId: string, onGoHome: () => 
         {/* Header */}
         <header className="flex justify-between items-center bg-white p-6 rounded-3xl shadow-sm">
           <div className="flex items-center gap-4">
-            <Palette className="text-pastel-blue w-8 h-8" />
-            <div>
-              <h1 className="text-2xl font-bold">{session.artworkTitle}</h1>
-              <p className="text-gray-400 text-sm">{session.artworkArtist}</p>
+            <div 
+              className="p-2 bg-pastel-blue/10 rounded-xl cursor-pointer hover:bg-pastel-blue/20 transition-colors"
+              onClick={onGoHome}
+            >
+              <Home className="w-6 h-6 text-pastel-blue" />
+            </div>
+            <div className="flex items-center gap-4">
+              <Palette className="text-pastel-blue w-8 h-8" />
+              <div>
+                <h1 className="text-2xl font-bold">{session.artworkTitle}</h1>
+                <p className="text-gray-400 text-sm">{session.artworkArtist}</p>
+              </div>
             </div>
           </div>
           <div className="flex items-center gap-6">
@@ -702,8 +772,15 @@ const GameView = ({ sessionId, onGoHome }: { sessionId: string, onGoHome: () => 
               <span className="font-bold">{participants.length}</span>
             </div>
             {isTeacher && (
-              <Button onClick={handleNextPhase}>
-                다음 단계로 <ChevronRight className="w-4 h-4" />
+              <Button 
+                onClick={session.status === 'finished' ? onGoHome : handleNextPhase}
+                variant={session.status === 'finished' ? 'outline' : 'default'}
+              >
+                {session.status === 'finished' ? (
+                  <>대시보드로 돌아가기 <LogOut className="ml-2 w-4 h-4" /></>
+                ) : (
+                  <>다음 단계로 <ChevronRight className="ml-2 w-4 h-4" /></>
+                )}
               </Button>
             )}
           </div>
@@ -865,34 +942,96 @@ const GameView = ({ sessionId, onGoHome }: { sessionId: string, onGoHome: () => 
                     <h2 className="text-4xl font-bold">최종 결과</h2>
                   </div>
                   
-                  {submissions.sort((a, b) => b.votes - a.votes).slice(0, 1).map(winner => (
-                    <div key={winner.id} className="grid md:grid-cols-2 gap-8">
-                      <Card className="space-y-6">
-                        <h3 className="text-xl font-bold flex items-center gap-2">
-                          <Sparkles className="text-yellow-400" /> AI가 생성한 이미지
-                        </h3>
-                        {winner.aiImageUrl ? (
-                          <img src={winner.aiImageUrl} className="w-full aspect-square object-cover rounded-2xl shadow-2xl" />
-                        ) : (
-                          <div className="aspect-square bg-gray-100 rounded-2xl flex items-center justify-center">
-                            AI 이미지 생성 중...
+                  {(() => {
+                    const winner = session.winnerId 
+                      ? submissions.find(s => s.id === session.winnerId)
+                      : [...submissions].sort((a, b) => b.votes - a.votes)[0];
+                    
+                    if (!winner) {
+                      return (
+                        <div className="text-center py-20 bg-white rounded-3xl border-2 border-dashed border-gray-100">
+                          <Palette className="w-12 h-12 text-gray-200 mx-auto mb-4" />
+                          <p className="text-gray-400 text-lg">참여한 학생이 없거나 제출된 묘사가 없습니다.</p>
+                          {isTeacher && (
+                            <Button className="mt-6" onClick={handleRestartGame}>새 게임 시작하기</Button>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div key={winner.id} className="grid md:grid-cols-2 gap-8">
+                        <Card className="space-y-6">
+                          <h3 className="text-xl font-bold flex items-center gap-2">
+                            <Sparkles className="text-yellow-400" /> AI가 생성한 이미지
+                          </h3>
+                          {winner.aiImageUrl ? (
+                            winner.aiImageUrl === 'PROCESSING' ? (
+                              <div className="aspect-square bg-gray-50 rounded-2xl flex flex-col items-center justify-center gap-4 text-pastel-blue">
+                                <div className="w-12 h-12 border-4 border-pastel-blue border-t-transparent rounded-full animate-spin" />
+                                <p className="font-medium">이미지를 그리는 중...</p>
+                              </div>
+                            ) : winner.aiImageUrl.startsWith('ERROR:') ? (
+                              <div className="aspect-square bg-red-50 rounded-2xl flex flex-col items-center justify-center gap-4 text-red-500 p-8 text-center">
+                                <AlertCircle className="w-12 h-12" />
+                                <p className="font-bold">이미지 생성 실패</p>
+                                <p className="text-sm">{winner.aiImageUrl.replace('ERROR: ', '')}</p>
+                              </div>
+                            ) : (
+                              <img src={winner.aiImageUrl} className="w-full aspect-square object-cover rounded-2xl shadow-2xl" referrerPolicy="no-referrer" />
+                            )
+                          ) : (
+                            <div className="aspect-square bg-gray-100 rounded-2xl flex flex-col items-center justify-center gap-4 text-gray-400">
+                              <div className="w-12 h-12 border-4 border-pastel-blue border-t-transparent rounded-full animate-spin" />
+                              AI 이미지 생성 중...
+                            </div>
+                          )}
+                        </Card>
+                        <Card className="space-y-6">
+                          <h3 className="text-xl font-bold flex items-center gap-2">
+                            <MessageSquare className="text-pastel-blue" /> AI 분석 리포트
+                          </h3>
+                          <div className="bg-white rounded-2xl p-6 border border-gray-100 shadow-sm space-y-4">
+                            {winner.aiFeedback && !winner.aiFeedback.includes('오류') && !winner.aiFeedback.includes('분석을 시작') ? (
+                              <div className="space-y-6">
+                                {winner.aiFeedback.split('\n').map((line: string, i: number) => {
+                                  if (line.includes('1. 칭찬')) return <div key={i} className="flex gap-3"><span className="text-2xl">👏</span><p className="font-bold text-gray-800">{line.replace('1. 칭찬 한마디:', '').trim()}</p></div>;
+                                  if (line.includes('2. 관찰')) return <div key={i} className="flex gap-3"><span className="text-2xl">🔍</span><p className="text-gray-700">{line.replace('2. 관찰 분석:', '').trim()}</p></div>;
+                                  if (line.includes('3. 더 나은')) return <div key={i} className="flex gap-3 bg-pastel-blue/5 p-4 rounded-xl"><span className="text-2xl">💡</span><p className="text-pastel-blue font-medium">{line.replace('3. 더 나은 표현 제안:', '').trim()}</p></div>;
+                                  return line.trim() ? <p key={i} className="text-gray-600 ml-9">{line}</p> : null;
+                                })}
+                              </div>
+                            ) : (
+                              <div className="prose prose-blue max-w-none whitespace-pre-wrap text-gray-700 leading-relaxed">
+                                {winner.aiFeedback || 'AI가 학생의 묘사를 분석하고 있습니다...'}
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </Card>
-                      <Card className="space-y-6">
-                        <h3 className="text-xl font-bold flex items-center gap-2">
-                          <MessageSquare className="text-pastel-blue" /> AI 피드백
-                        </h3>
-                        <div className="prose prose-blue">
-                          {winner.aiFeedback || '피드백을 생성하는 중입니다...'}
-                        </div>
-                        <div className="p-6 bg-pastel-blue/5 rounded-2xl border border-pastel-blue/10">
-                          <p className="font-medium italic">"{winner.text}"</p>
-                          <p className="mt-4 text-right font-bold text-pastel-blue">- {winner.studentName} 학생</p>
-                        </div>
-                      </Card>
-                    </div>
-                  ))}
+                          {winner.aiFeedback?.includes('오류') && isTeacher && (
+                            <Button 
+                              variant="outline" 
+                              size="sm" 
+                              onClick={() => handleRetryAI(winner)}
+                              className="mt-2"
+                            >
+                              AI 다시 생성하기
+                            </Button>
+                          )}
+                          <div className="p-6 bg-pastel-blue/5 rounded-2xl border border-pastel-blue/10">
+                            <p className="font-medium italic">"{winner.text}"</p>
+                            <p className="mt-4 text-right font-bold text-pastel-blue">- {winner.studentName} 학생</p>
+                          </div>
+                          {isTeacher && (
+                            <div className="pt-6 border-t border-gray-100">
+                              <Button className="w-full py-6 text-xl" onClick={handleRestartGame} disabled={isRestarting}>
+                                {isRestarting ? '새 게임 준비 중...' : '새 게임 시작하기 (랜덤 명화)'}
+                              </Button>
+                            </div>
+                          )}
+                        </Card>
+                      </div>
+                    );
+                  })()}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -996,7 +1135,7 @@ const AuthWrapper = ({
   if (loading) return <div className="min-h-screen flex items-center justify-center">Loading...</div>;
 
   if (view === 'game' && sessionId) {
-    return <GameView sessionId={sessionId} onGoHome={onGoHome} />;
+    return <GameView sessionId={sessionId} onGoHome={onGoHome} onJoinGame={onJoinGame} />;
   }
 
   if (view === 'teacher') {
